@@ -14,6 +14,7 @@ type Topology struct {
 	Weights     []float32   // length NumEdges
 	Biases      []float32   // length NumNodes
 
-	InputNodes  []NodeIndex // optional, may be empty
-	OutputNodes []NodeIndex // optional, may be empty
+	InputNodes   []NodeIndex // optional, may be empty
+	OutputNodes  []NodeIndex // optional, may be empty
+	OutputLabels []string    // optional; if set, len must equal len(OutputNodes); order matches OutputNodes
 }

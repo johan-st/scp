@@ -18,6 +18,7 @@ func runBuild(args []string) {
 	outPath := fs.String("out", "", "output topology file path")
 	// Layered
 	layersStr := fs.String("layers", "", "comma-separated layer sizes (e.g. 10,20,5)")
+	outputLabelsStr := fs.String("output-labels", "", "comma-separated output neuron labels (must match count of last layer; used to validate training data)")
 	fanIn := fs.Int("fan-in", 0, "max incoming edges per node (0 = full)")
 	// Cylinder
 	nodes := fs.Int("nodes", 0, "number of nodes (cylinder)")
@@ -34,12 +35,12 @@ func runBuild(args []string) {
 	seed := fs.Int64("seed", 42, "random seed")
 
 	if err := fs.Parse(args); err != nil {
-		os.Exit(1)
+		os.Exit(2)
 	}
 	if *topoKind == "" || *outPath == "" {
-		fmt.Fprintln(os.Stderr, "build: -topology and -out are required")
+		fmt.Fprintln(os.Stderr, "build: -topology and -out are required. Layered: -layers required. Cylinder: -nodes, -radius, -length, -dist required.")
 		fs.PrintDefaults()
-		os.Exit(1)
+		os.Exit(2)
 	}
 
 	init := topology.WeightInit{Mode: *weightInit, A: float32(*weightA), B: float32(*weightB)}
@@ -50,7 +51,7 @@ func runBuild(args []string) {
 	case "layered":
 		if *layersStr == "" {
 			fmt.Fprintln(os.Stderr, "build layered: -layers is required (e.g. 10,20,5)")
-			os.Exit(1)
+			os.Exit(2)
 		}
 		parts := strings.Split(*layersStr, ",")
 		layers := make([]int32, len(parts))
@@ -58,20 +59,31 @@ func runBuild(args []string) {
 			n, e := strconv.ParseInt(strings.TrimSpace(p), 10, 32)
 			if e != nil {
 				fmt.Fprintf(os.Stderr, "build: invalid layer size %q: %v\n", p, e)
-				os.Exit(1)
+				os.Exit(2)
 			}
 			layers[i] = int32(n)
 		}
+		var outputLabels []string
+		if *outputLabelsStr != "" {
+			for _, p := range strings.Split(*outputLabelsStr, ",") {
+				outputLabels = append(outputLabels, strings.TrimSpace(p))
+			}
+			if len(outputLabels) != int(layers[len(layers)-1]) {
+				fmt.Fprintf(os.Stderr, "build: -output-labels has %d labels, last layer size is %d\n", len(outputLabels), layers[len(layers)-1])
+				os.Exit(2)
+			}
+		}
 		topo, err = topology.BuildLayered(topology.LayeredConfig{
-			Layers:     layers,
-			FanIn:      int32(*fanIn),
-			WeightInit: init,
-			Seed:       *seed,
+			Layers:       layers,
+			FanIn:        int32(*fanIn),
+			OutputLabels: outputLabels,
+			WeightInit:   init,
+			Seed:         *seed,
 		})
 	case "cylinder":
 		if *nodes <= 0 || *radius <= 0 || *length <= 0 || *dist <= 0 {
 			fmt.Fprintln(os.Stderr, "build cylinder: -nodes, -radius, -length, -dist are required and must be > 0")
-			os.Exit(1)
+			os.Exit(2)
 		}
 		cfg := topology.CylinderConfig{
 			N:          int32(*nodes),
@@ -93,7 +105,13 @@ func runBuild(args []string) {
 		topo, err = topology.BuildCylinder(cfg)
 	default:
 		fmt.Fprintf(os.Stderr, "build: -topology must be layered or cylinder, got %q\n", *topoKind)
-		os.Exit(1)
+		s := strings.ToLower(*topoKind)
+		if strings.Contains(s, "layer") {
+			fmt.Fprintln(os.Stderr, "Did you mean: layered?")
+		} else if strings.Contains(s, "cyl") {
+			fmt.Fprintln(os.Stderr, "Did you mean: cylinder?")
+		}
+		os.Exit(2)
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "build: %v\n", err)
@@ -111,4 +129,7 @@ func runBuild(args []string) {
 		os.Exit(1)
 	}
 	fmt.Fprintf(os.Stderr, "wrote %s (%d nodes, %d edges)\n", *outPath, topo.NumNodes, topo.NumEdges)
+	if *topoKind == "layered" && *layersStr != "" {
+		fmt.Fprintf(os.Stderr, "  layers: %s  (input %d, output %d)\n", *layersStr, len(topo.InputNodes), len(topo.OutputNodes))
+	}
 }

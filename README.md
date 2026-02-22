@@ -11,7 +11,7 @@ Core properties:
 
 Status: design/spec complete, implementation pending (Go). A Mojo port remains a future optimization path if the Go engine proves viable.
 
-**MNIST:** For digit training (28×28 perceptron), use `mnist_png/training/` and `mnist_png/testing/` (gitignored). Source: [myleott/mnist_png](https://github.com/myleott/mnist_png) (layout `training/<label>/<id>.png`, `testing/<label>/<id>.png`). Raw IDX: [cvdfoundation/mnist](https://github.com/cvdfoundation/mnist). Original: [yann.lecun.com/exdb/mnist](http://yann.lecun.com/exdb/mnist).
+**MNIST:** For digit training (28×28 perceptron), use `.mnist_png/training/` and `.mnist_png/testing/` (gitignored). Source: [myleott/mnist_png](https://github.com/myleott/mnist_png) (layout `training/<label>/<id>.png`, `testing/<label>/<id>.png`). Raw IDX: [cvdfoundation/mnist](https://github.com/cvdfoundation/mnist). Original: [yann.lecun.com/exdb/mnist](http://yann.lecun.com/exdb/mnist).
 
 Docs:
 

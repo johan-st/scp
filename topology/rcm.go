@@ -7,13 +7,21 @@ import (
 )
 
 // ApplyRCM returns a new Topology with nodes reindexed by Reverse Cuthill-McKee for better locality.
-func ApplyRCM(t engine.Topology) engine.Topology {
+// The input topology must be valid; call engine.ValidateTopology before ApplyRCM if needed.
+func ApplyRCM(t engine.Topology) (engine.Topology, error) {
+	if err := engine.ValidateTopology(t); err != nil {
+		return engine.Topology{}, err
+	}
 	n := t.NumNodes
 	if n == 0 {
-		return t
+		return t, nil
 	}
 	// Build undirected adjacency (symmetric).
 	adj := make([][]engine.NodeIndex, n)
+	for i := int32(0); i < n; i++ {
+		deg := int(t.EdgeOffsets[i+1] - t.EdgeOffsets[i])
+		adj[i] = make([]engine.NodeIndex, 0, deg)
+	}
 	for i := int32(0); i < n; i++ {
 		start := t.EdgeOffsets[i]
 		end := t.EdgeOffsets[i+1]
@@ -160,13 +168,14 @@ func ApplyRCM(t engine.Topology) engine.Topology {
 	}
 
 	return engine.Topology{
-		NumNodes:    n,
-		NumEdges:    int32(len(edges)),
-		EdgeOffsets: edgeOffsets,
-		EdgeSources: edgeSources,
-		Weights:     weights,
-		Biases:      biases,
-		InputNodes:  inputNodes,
-		OutputNodes: outputNodes,
-	}
+		NumNodes:     n,
+		NumEdges:     int32(len(edges)),
+		EdgeOffsets:  edgeOffsets,
+		EdgeSources:  edgeSources,
+		Weights:      weights,
+		Biases:       biases,
+		InputNodes:   inputNodes,
+		OutputNodes:  outputNodes,
+		OutputLabels: t.OutputLabels,
+	}, nil
 }

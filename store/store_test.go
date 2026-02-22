@@ -2,10 +2,13 @@ package store
 
 import (
 	"bytes"
+	"encoding/binary"
+	"errors"
 	"testing"
 
 	"scp/activation"
 	"scp/engine"
+	scperrors "scp/errors"
 	"scp/topology"
 )
 
@@ -93,6 +96,25 @@ func TestSaveLoadTopology_Cylinder(t *testing.T) {
 	}
 }
 
+func TestSaveTopology_InvalidTopology(t *testing.T) {
+	// SaveTopology validates first; invalid topology must return error, not panic.
+	var buf bytes.Buffer
+	empty := engine.Topology{}
+	if err := SaveTopology(empty, &buf); err == nil {
+		t.Fatal("SaveTopology(empty) should return error")
+	}
+	invalid := engine.Topology{
+		NumNodes: 2, NumEdges: 1,
+		EdgeOffsets: []engine.EdgeIndex{0, 2, 1}, // not monotonic
+		EdgeSources: []engine.NodeIndex{0},
+		Weights:     []float32{0},
+		Biases:      []float32{0, 0},
+	}
+	if err := SaveTopology(invalid, &buf); err == nil {
+		t.Fatal("SaveTopology(invalid) should return error")
+	}
+}
+
 func TestLoadTopology_InvalidMagic(t *testing.T) {
 	buf := bytes.NewBuffer([]byte("XXXX\x01\x00\x00\x00\x00\x00\x00\x00"))
 	_, err := LoadTopology(buf)
@@ -101,11 +123,76 @@ func TestLoadTopology_InvalidMagic(t *testing.T) {
 	}
 }
 
+// TestLoadTopology_ValidationReturnsSentinel verifies that validation failures wrap sentinels so errors.Is works.
+func TestLoadTopology_ValidationReturnsSentinel(t *testing.T) {
+	// Build bytes that pass magic/version/size reads but fail validation (EdgeOffsets not monotonic).
+	var buf bytes.Buffer
+	buf.Write([]byte(magic))
+	buf.WriteByte(formatVersion)
+	binary.Write(&buf, binary.LittleEndian, int32(2))  // NumNodes
+	binary.Write(&buf, binary.LittleEndian, int32(2))  // NumEdges
+	binary.Write(&buf, binary.LittleEndian, []int32{0, 2, 1}) // EdgeOffsets: not monotonic
+	binary.Write(&buf, binary.LittleEndian, []int32{0, 1})    // EdgeSources
+	binary.Write(&buf, binary.LittleEndian, []float32{0.5, 0.5})
+	binary.Write(&buf, binary.LittleEndian, []float32{0, 0})
+	binary.Write(&buf, binary.LittleEndian, int32(0))
+	binary.Write(&buf, binary.LittleEndian, int32(0))
+	_, err := LoadTopology(&buf)
+	if err == nil {
+		t.Fatal("expected error for invalid topology")
+	}
+	if !IsValidationError(err) {
+		t.Errorf("expected validation sentinel in chain, got %v", err)
+	}
+	if !errors.Is(err, scperrors.ErrInvalidTopology) {
+		t.Errorf("errors.Is(ErrInvalidTopology) = false, want true")
+	}
+}
+
 func TestLoadTopology_InvalidVersion(t *testing.T) {
 	buf := bytes.NewBuffer([]byte("PCT1\x99\x00\x00\x00\x00\x00\x00\x00"))
 	_, err := LoadTopology(buf)
 	if err == nil {
 		t.Fatal("expected error for unsupported version")
+	}
+}
+
+func TestLoadTopology_TruncatedOrCorrupt(t *testing.T) {
+	// Truncated: only magic, no version
+	r := bytes.NewReader([]byte("PCT1"))
+	_, err := LoadTopology(r)
+	if err == nil {
+		t.Fatal("expected error for truncated input")
+	}
+	// Truncated after version: NumNodes/NumEdges missing
+	r2 := bytes.NewReader([]byte("PCT1\x01"))
+	_, err = LoadTopology(r2)
+	if err == nil {
+		t.Fatal("expected error for truncated input after version")
+	}
+}
+
+func TestSaveLoadTopology_OutputLabels(t *testing.T) {
+	cfg := topology.LayeredConfig{
+		Layers:       []int32{2, 3},
+		OutputLabels: []string{"0", "1", "2"},
+		WeightInit:   topology.WeightInit{Mode: "constant", A: 0},
+		Seed:         42,
+	}
+	orig, err := topology.BuildLayered(cfg)
+	if err != nil {
+		t.Fatalf("BuildLayered: %v", err)
+	}
+	var buf bytes.Buffer
+	if err := SaveTopology(orig, &buf); err != nil {
+		t.Fatalf("SaveTopology: %v", err)
+	}
+	loaded, err := LoadTopology(&buf)
+	if err != nil {
+		t.Fatalf("LoadTopology: %v", err)
+	}
+	if len(loaded.OutputLabels) != 3 || loaded.OutputLabels[0] != "0" || loaded.OutputLabels[1] != "1" || loaded.OutputLabels[2] != "2" {
+		t.Errorf("OutputLabels = %v, want [0 1 2]", loaded.OutputLabels)
 	}
 }
 
@@ -158,8 +245,8 @@ func TestSaveLoadCheckpoint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewEngine: %v", err)
 	}
-	// Run one tick to change activations
-	input := []float32{1, 0, 0, 0}
+	// Run one tick to change activations (2 input nodes for layers 2,2)
+	input := []float32{1, 0}
 	_ = eng.Tick(input, nil)
 
 	var buf bytes.Buffer

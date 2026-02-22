@@ -95,6 +95,58 @@ func TestBuildCylinder_Invariants(t *testing.T) {
 	}
 }
 
+func TestBuildLayered_SingleLayer(t *testing.T) {
+	// Single layer: all nodes are both input and output.
+	topo, err := BuildLayered(LayeredConfig{
+		Layers:     []int32{3},
+		WeightInit: WeightInit{Mode: "constant", A: 0},
+		Seed:       0,
+	})
+	if err != nil {
+		t.Fatalf("BuildLayered single layer: %v", err)
+	}
+	if err := engine.ValidateTopology(topo); err != nil {
+		t.Errorf("invalid: %v", err)
+	}
+	if topo.NumNodes != 3 || topo.NumEdges != 0 {
+		t.Errorf("single layer: NumNodes=%d NumEdges=%d, want 3 0", topo.NumNodes, topo.NumEdges)
+	}
+	if len(topo.InputNodes) != 3 || len(topo.OutputNodes) != 3 {
+		t.Errorf("single layer: InputNodes=%d OutputNodes=%d, want 3 3", len(topo.InputNodes), len(topo.OutputNodes))
+	}
+}
+
+func TestBuildLayered_LayerSizeZero(t *testing.T) {
+	// Layer size 0 is rejected.
+	_, err := BuildLayered(LayeredConfig{
+		Layers:     []int32{2, 0, 1},
+		WeightInit: WeightInit{Mode: "constant", A: 0},
+		Seed:       0,
+	})
+	if err != errors.ErrInvalidTopology {
+		t.Errorf("layer size 0: want ErrInvalidTopology, got %v", err)
+	}
+}
+
+func TestBuildCylinder_ZInputZOutput(t *testing.T) {
+	// Default ZInputMax=0, ZOutputMin=0: only z=0 is input; all nodes output (z>=0).
+	cfg := CylinderConfig{
+		N: 5, Radius: 1, Length: 2, Dist: 1.5,
+		Seed:       1,
+		WeightInit: WeightInit{Mode: "constant", A: 0},
+	}
+	topo, err := BuildCylinder(cfg)
+	if err != nil {
+		t.Fatalf("BuildCylinder: %v", err)
+	}
+	if err := engine.ValidateTopology(topo); err != nil {
+		t.Errorf("invalid: %v", err)
+	}
+	if len(topo.OutputNodes) != 5 {
+		t.Errorf("default ZOutputMin=0: OutputNodes len = %d, want 5", len(topo.OutputNodes))
+	}
+}
+
 func TestBuildCylinder_Invalid(t *testing.T) {
 	_, err := BuildCylinder(CylinderConfig{N: 0})
 	if err != errors.ErrInvalidTopology {
@@ -134,7 +186,10 @@ func TestApplyRCM_PreservesStructure(t *testing.T) {
 		Weights:     []float32{1, 1, 1, 1},
 		Biases:      []float32{0, 0, 0},
 	}
-	out := ApplyRCM(topo)
+	out, err := ApplyRCM(topo)
+	if err != nil {
+		t.Fatalf("ApplyRCM: %v", err)
+	}
 	if err := engine.ValidateTopology(out); err != nil {
 		t.Errorf("ApplyRCM invalid: %v", err)
 	}
@@ -143,15 +198,34 @@ func TestApplyRCM_PreservesStructure(t *testing.T) {
 	}
 }
 
+func TestApplyRCM_InvalidInput(t *testing.T) {
+	// Invalid topology: ApplyRCM must return error, not panic.
+	invalid := engine.Topology{
+		NumNodes: 2, NumEdges: 1,
+		EdgeOffsets: []engine.EdgeIndex{0, 2, 1}, // not monotonic
+		EdgeSources: []engine.NodeIndex{0},
+		Weights:     []float32{0},
+		Biases:      []float32{0, 0},
+	}
+	_, err := ApplyRCM(invalid)
+	if err == nil {
+		t.Fatal("ApplyRCM(invalid) should return error")
+	}
+}
+
 func TestWeightInit(t *testing.T) {
 	w := make([]float32, 100)
-	InitWeights(w, WeightInit{Mode: "constant", A: 3}, 0)
+	if err := InitWeights(w, WeightInit{Mode: "constant", A: 3}, 0); err != nil {
+		t.Fatal(err)
+	}
 	for i := range w {
 		if w[i] != 3 {
 			t.Errorf("constant init: w[%d]=%g", i, w[i])
 		}
 	}
-	InitWeights(w, WeightInit{Mode: "uniform", A: 0, B: 1}, 0)
+	if err := InitWeights(w, WeightInit{Mode: "uniform", A: 0, B: 1}, 0); err != nil {
+		t.Fatal(err)
+	}
 	for i := range w {
 		if w[i] < 0 || w[i] > 1 {
 			t.Errorf("uniform init: w[%d]=%g", i, w[i])

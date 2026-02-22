@@ -41,8 +41,9 @@ type Topology struct {
   Weights     []float32   // len NumEdges
   Biases      []float32   // len NumNodes
 
-  InputNodes  []NodeIndex // optional, may be empty
-  OutputNodes []NodeIndex // optional, may be empty
+  InputNodes   []NodeIndex // optional, may be empty
+  OutputNodes  []NodeIndex // optional, may be empty
+  OutputLabels []string    // optional; if set, len must equal len(OutputNodes)
 }
 ```
 
@@ -81,15 +82,16 @@ func (e *Engine) Tick(input []float32, target []float32) error
 func (e *Engine) Learn() error
 
 func (e *Engine) Activations() []float32
+func (e *Engine) OutputActivations() []float32  // activations at OutputNodes only
 func (e *Engine) Predictions() []float32
 func (e *Engine) Errors() []float32
 ```
 
 Tick behavior:
 
-- If input is non-nil, it must be length NumNodes; only InputNodes are read.
-- If target is non-nil, it must be length NumNodes; only OutputNodes are read.
-- The function clamps input and (optionally) output nodes after computing updates.
+- If input is non-nil, it must have length len(InputNodes); value input[i] is pinned to node InputNodes[i].
+- If target is non-nil, it must have length len(OutputNodes); value target[i] is pinned to node OutputNodes[i] (training clamp).
+- Training: pin input and target, run ticks to steady state, Learn. Inference: pin input only, read OutputActivations().
 
 Learn behavior:
 
@@ -158,10 +160,14 @@ Weight initialization:
 - Tick can be parallelized by node ranges. Each node writes only to its own indices.
 - Learn can be parallelized by node ranges because edges are grouped by target node.
 - Workers controls parallelism; floating point order may vary with worker count.
+- Workers <= 0 is treated as 1. If Workers > NumNodes, effective workers is NumNodes.
+- Tick and Learn are not safe for concurrent invocation; do not call them from multiple goroutines.
+- Learn is a no-op when LearningRate and BiasLearningRate are both zero.
 
 ## 10. Performance and Memory
 
 - No allocations in Tick or Learn.
+- OutputActivations() allocates a new slice each call; use OutputActivationsInto for allocation-free hot path.
 - Edge ordering should favor cache locality; optional reindexing is part of the builder.
 - Float32 is the default; float64 is out of scope unless explicitly added later.
 

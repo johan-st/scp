@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"scp/activation"
@@ -15,7 +16,7 @@ import (
 )
 
 func loadBenchTopology(b *testing.B, name string) engine.Topology {
-	path := filepath.Join("..", "testdata", "genfixtures", name+".topo")
+	path := filepath.Join("..", "testdata", ".genfixtures", name+".topo")
 	data, err := os.ReadFile(path)
 	if err != nil {
 		b.Skipf("fixture not found (run go run ./cmd/genfixtures): %v", err)
@@ -43,7 +44,7 @@ func loadBenchDigits(b *testing.B) (engine.Topology, []digitsBenchSample) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	mnistRoot := filepath.Join("..", "mnist_png", "training")
+	mnistRoot := filepath.Join("..", ".mnist_png", "training")
 	samples, err := loadMNISTSamples(mnistRoot, 100) // up to 100 per digit for bench
 	if err != nil || len(samples) == 0 {
 		b.Skipf("MNIST data not found in %s (see README, myleott/mnist_png): %v", mnistRoot, err)
@@ -60,6 +61,7 @@ func runBenchmarkTickLayered(b *testing.B, topo engine.Topology) {
 	if err != nil {
 		b.Fatal(err)
 	}
+	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_ = eng.Tick(nil, nil)
@@ -74,6 +76,27 @@ func BenchmarkTick_Layered_100000(b *testing.B) {
 	runBenchmarkTickLayered(b, loadBenchTopology(b, "layered_100000"))
 }
 
+func BenchmarkTick_Layered_10000_4Workers(b *testing.B) {
+	topo := loadBenchTopology(b, "layered_10000")
+	workers := 4
+	if w := runtime.NumCPU(); w < workers {
+		workers = w
+	}
+	eng, err := engine.NewEngine(topo, engine.EngineConfig{
+		InferenceRate: 0.2,
+		Activation:    activation.ReLU{},
+		Workers:       workers,
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = eng.Tick(nil, nil)
+	}
+}
+
 func runBenchmarkTickCylinder(b *testing.B, topo engine.Topology) {
 	eng, err := engine.NewEngine(topo, engine.EngineConfig{
 		InferenceRate: 0.2,
@@ -83,6 +106,7 @@ func runBenchmarkTickCylinder(b *testing.B, topo engine.Topology) {
 	if err != nil {
 		b.Fatal(err)
 	}
+	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_ = eng.Tick(nil, nil)
@@ -109,6 +133,7 @@ func runBenchmarkLearnLayered(b *testing.B, topo engine.Topology) {
 		b.Fatal(err)
 	}
 	_ = eng.Tick(nil, nil)
+	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_ = eng.Learn()
@@ -135,6 +160,7 @@ func runBenchmarkLearnCylinder(b *testing.B, topo engine.Topology) {
 		b.Fatal(err)
 	}
 	_ = eng.Tick(nil, nil)
+	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_ = eng.Learn()
@@ -161,6 +187,7 @@ func BenchmarkTrain_Digits(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
+	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		s := samples[i%len(samples)]
@@ -180,8 +207,29 @@ func BenchmarkInfer_Digits(b *testing.B) {
 		b.Fatal(err)
 	}
 	s := samples[0]
+	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_ = eng.Tick(s.Input, nil)
+	}
+}
+
+// BenchmarkOutputActivations_Into measures allocation-free output (OutputActivationsInto).
+func BenchmarkOutputActivations_Into(b *testing.B) {
+	topo := loadBenchTopology(b, "layered_10000")
+	eng, err := engine.NewEngine(topo, engine.EngineConfig{
+		InferenceRate: 0.2,
+		Activation:    activation.ReLU{},
+		Workers:       1,
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+	_ = eng.Tick(nil, nil)
+	out := make([]float32, len(topo.OutputNodes))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = eng.OutputActivationsInto(out)
 	}
 }

@@ -11,15 +11,15 @@ import (
 
 // CylinderConfig configures a spatial cylinder topology.
 type CylinderConfig struct {
-	N           int32   // number of nodes
-	Radius      float64 // R
-	Length      float64 // L (z in [0, L])
-	Dist        float64 // connect nodes with distance <= D
-	Seed        int64
-	WeightInit  WeightInit
-	UseRCM      bool    // apply Reverse Cuthill-McKee reindexing
-	ZInputMax   float64 // nodes with z <= this are input (optional)
-	ZOutputMin  float64 // nodes with z >= this are output (optional)
+	N          int32   // number of nodes
+	Radius     float64 // R
+	Length     float64 // L (z in [0, L])
+	Dist       float64 // connect nodes with distance <= D
+	Seed       int64
+	WeightInit WeightInit
+	UseRCM     bool    // apply Reverse Cuthill-McKee reindexing
+	ZInputMax  float64 // nodes with z <= this are input; default 0 means only z==0 (if any) are inputs
+	ZOutputMin float64 // nodes with z >= this are output; default 0 means all nodes (z in [0,L]) are outputs
 }
 
 // Point3 holds 3D coordinates for a node.
@@ -57,7 +57,8 @@ func BuildCylinder(cfg CylinderConfig) (engine.Topology, error) {
 
 	// Collect directed edges (target, source) for CSR. Bidirectional: if dist(i,j) <= D add (j,i) and (i,j).
 	type edge struct{ target, source engine.NodeIndex }
-	var edges []edge
+	maxEdges := cfg.N * (cfg.N - 1) // each pair at most 2 directed edges
+	edges := make([]edge, 0, maxEdges)
 	for i := int32(0); i < cfg.N; i++ {
 		for j := i + 1; j < cfg.N; j++ {
 			d := pts[i].dist(pts[j])
@@ -89,8 +90,12 @@ func BuildCylinder(cfg CylinderConfig) (engine.Topology, error) {
 	}
 	edgeOffsets[cfg.N] = engine.EdgeIndex(numEdges)
 
-	InitWeights(weights, cfg.WeightInit, cfg.Seed)
-	InitBiases(biases, cfg.WeightInit, cfg.Seed+2)
+	if err := InitWeights(weights, cfg.WeightInit, cfg.Seed); err != nil {
+		return engine.Topology{}, err
+	}
+	if err := InitBiases(biases, cfg.WeightInit, cfg.Seed+2); err != nil {
+		return engine.Topology{}, err
+	}
 
 	var inputNodes, outputNodes []engine.NodeIndex
 	for i := int32(0); i < cfg.N; i++ {
@@ -113,7 +118,11 @@ func BuildCylinder(cfg CylinderConfig) (engine.Topology, error) {
 		OutputNodes: outputNodes,
 	}
 	if cfg.UseRCM {
-		t = ApplyRCM(t)
+		var err error
+		t, err = ApplyRCM(t)
+		if err != nil {
+			return engine.Topology{}, err
+		}
 	}
 	return t, nil
 }

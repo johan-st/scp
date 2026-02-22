@@ -12,12 +12,12 @@ import (
 	"scp/topology"
 )
 
-const digitsNumInput = 784  // 28×28 MNIST
+const digitsNumInput = 784 // 28×28 MNIST
 const digitsNumOutput = 10
 const digitsNumNodes = digitsNumInput + digitsNumOutput
 
 func main() {
-	outDir := "testdata/genfixtures"
+	outDir := "testdata/.genfixtures"
 	if err := os.MkdirAll(outDir, 0755); err != nil {
 		fmt.Fprintf(os.Stderr, "mkdir %s: %v\n", outDir, err)
 		os.Exit(1)
@@ -181,17 +181,35 @@ func main() {
 		write(c.name, topo)
 	}
 
-	// digits_784_10: perceptron for 28×28 MNIST (784 input, 10 output)
+	// digits_784_10: perceptron for 28×28 MNIST (784 input, 10 output); labels match testing images 0–9
+	digitsOutputLabels := make([]string, digitsNumOutput)
+	for i := 0; i < digitsNumOutput; i++ {
+		digitsOutputLabels[i] = fmt.Sprintf("%d", i)
+	}
 	digitsTopo, err := topology.BuildLayered(topology.LayeredConfig{
-		Layers:     []int32{digitsNumInput, digitsNumOutput},
-		WeightInit: topology.WeightInit{Mode: "uniform", A: -0.1, B: 0.1},
-		Seed:       42,
+		Layers:       []int32{digitsNumInput, digitsNumOutput},
+		OutputLabels: digitsOutputLabels,
+		WeightInit:   topology.WeightInit{Mode: "uniform", A: -0.1, B: 0.1},
+		Seed:         42,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "BuildLayered digits_784_10: %v\n", err)
 		os.Exit(1)
 	}
 	writeTo("testdata/digits_784_10.topo", digitsTopo)
+
+	// digits_layered: 784→392→196→98→10 (each layer half the previous) for MNIST
+	layeredTopo, err := topology.BuildLayered(topology.LayeredConfig{
+		Layers:       []int32{784, 392, 196, 98, 10},
+		OutputLabels: digitsOutputLabels,
+		WeightInit:   topology.WeightInit{Mode: "uniform", A: -0.1, B: 0.1},
+		Seed:         42,
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "BuildLayered digits_layered: %v\n", err)
+		os.Exit(1)
+	}
+	writeTo("testdata/digits_layered.topo", layeredTopo)
 }
 
 func layersOf(count int, size int32) []int32 {
